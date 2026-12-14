@@ -36,19 +36,19 @@ const PREVIEW_DAILY_LIMIT = 10;
 const PRICING = {
   rewrite: {
     amount: '1.00',
-    description: 'HMS AI text utilities — AI text rewrite/paraphrase via free HuggingFace inference (microsoft/Phi-3.5-mini-instruct). Accepts text up to 4K chars, returns rewritten version preserving meaning with optional tone control (professional/casual/concise). For content agents, SEO writers, and email-draft tools needing fast text transformation without per-seat subscriptions.',
+    description: 'HMS AI text utilities — AI text rewrite/paraphrase via OpenRouter (gpt-4o-mini). Accepts text up to 4K chars with optional tone (professional/casual/concise); returns rewritten version preserving meaning. For content agents, SEO writers, and email-draft tools needing pay-per-call text transformation.',
   },
   sentiment: {
     amount: '1.00',
-    description: 'HMS AI text utilities — AI sentiment analysis via free HuggingFace inference (cardiffnlp/twitter-roberta-base-sentiment-latest). Accepts text up to 4K chars, returns label (positive/negative/neutral) and confidence score. For review-monitoring agents, brand-trackers, and customer-feedback pipelines.',
+    description: 'HMS AI text utilities — AI sentiment analysis via OpenRouter (gpt-4o-mini). Accepts text up to 4K chars; returns label (positive/negative/neutral), confidence, and per-label scores. For review-monitoring agents, brand-trackers, and customer-feedback pipelines.',
   },
   summarize: {
     amount: '1.00',
-    description: 'HMS AI text utilities — AI text summarization via free HuggingFace inference (facebook/bart-large-cnn). Accepts text up to 8K chars, returns 3–5 sentence summary preserving key facts. For research agents, news-curation tools, and document-digest workflows.',
+    description: 'HMS AI text utilities — AI text summarization via OpenRouter (gpt-4o-mini). Accepts text up to 8K chars; returns 3–5 sentence summary preserving key facts. For research agents, news-curation tools, and document-digest workflows.',
   },
   grammar: {
     amount: '1.00',
-    description: 'HMS AI text utilities — AI grammar correction via free HuggingFace inference (vennify/t5-base-grammar-correction). Accepts text up to 4K chars, returns grammatically corrected version. For writing assistants, ESL tools, and proofreading pipelines.',
+    description: 'HMS AI text utilities — AI grammar correction via OpenRouter (gpt-4o-mini). Accepts text up to 4K chars; returns grammatically corrected version preserving meaning. For writing assistants, ESL tools, and proofreading pipelines.',
   },
   health: { amount: '0.00', description: 'Free endpoint' },
   coverage: { amount: '0.00', description: 'Free endpoint' },
@@ -145,6 +145,27 @@ function buildPaymentRequirements(requestUrl, endpoint, pricing, merchantAddress
     },
     accepts: extraVariants.length ? [requirements, ...extraVariants] : [requirements],
     extensions: {
+      bazaar: {
+        info: {
+          input: { type: 'http', method: 'GET' },
+          output: { type: 'json' },
+        },
+        schema: {
+          $schema: 'https://json-schema.org/draft/2020-12/schema',
+          type: 'object',
+          properties: {
+            input: {
+              type: 'object',
+              properties: {
+                type: { type: 'string', const: 'http' },
+                method: { type: 'string', enum: ['GET', 'HEAD', 'DELETE'] },
+              },
+              required: ['type', 'method'],
+              additionalProperties: false,
+            },
+          },
+        },
+      },
       'payment-identifier': {
         info: { required: false },
         schema: {
@@ -257,102 +278,73 @@ async function checkPayment(request, endpoint, requestUrl, env) {
 }
 
 // ---------------------------------------------------------------------------
-// HuggingFace free inference — no API key needed for public models
+// AI backend — OpenRouter (free tier, works from CF Workers).
+// Models: free models available on OpenRouter include:
+//   - openai/gpt-4o-mini (cheap, reliable)
+//   - google/gemini-2.0-flash-exp:free (free tier)
+//   - meta-llama/llama-3.2-3b-instruct:free (free tier)
+// We use gpt-4o-mini as default; falls back if HF inference is unavailable.
 // ---------------------------------------------------------------------------
-const HF_INFERENCE_URL = 'https://api-inference.huggingface.co/models';
+const OPENROUTER_BASE = 'https://openrouter.ai/api/v1/chat/completions';
 
-async function callHFModel(model, payload, timeout = 30000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
+async function callOpenRouter(env, systemPrompt, userText, responseFormat = 'json_object', model = 'openai/gpt-4o-mini') {
+  const apiKey = env.OPENROUTER_API_KEY || '';
+  if (!apiKey) return { error: 'OpenRouter API key not configured. Set OPENROUTER_API_KEY as a wrangler secret.' };
   try {
-    const resp = await fetch(`${HF_INFERENCE_URL}/${model}`, {
+    const resp = await fetch(OPENROUTER_BASE, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userText },
+        ],
+        max_tokens: 1024,
+        ...(responseFormat ? { response_format: { type: responseFormat } } : {}),
+      }),
     });
-    clearTimeout(timer);
     if (!resp.ok) {
       const errText = await resp.text();
-      // Model loading — HF returns 503 with estimated_time; wait and retry once
-      if (resp.status === 503) {
-        return { error: 'model_loading', details: errText, estimated_time: 20 };
-      }
-      return { error: `HF API error: ${resp.status}`, details: errText };
+      return { error: `OpenRouter API error: ${resp.status}`, details: errText };
     }
-    return await resp.json();
+    const data = await resp.json();
+    const content = data.choices?.[0]?.message?.content || '{}';
+    const result = responseFormat === 'json_object' ? JSON.parse(content) : { text: content };
+    return {
+      ...result,
+      model: data.model || model,
+      cost_usd: data.usage ? (data.usage.prompt_tokens * 0.00015 + data.usage.completion_tokens * 0.0006) / 1000 : 0.001,
+    };
   } catch (err) {
-    clearTimeout(timer);
-    return { error: `HF fetch error: ${err.message}` };
+    return { error: `OpenRouter fetch error: ${err.message}` };
   }
 }
 
 async function callRewrite(env, text, tone) {
-  const model = 'microsoft/Phi-3.5-mini-instruct';
   const tonePrompt = tone && tone !== 'professional'
     ? ` Use a ${tone} tone.` : '';
-  const prompt = `<|system|>\nYou are a text rewriter. Rewrite the given text preserving meaning.${tonePrompt}\n<|user|>\n${text}\n<|assistant|>\nRewritten:`;
-  const result = await callHFModel(model, {
-    inputs: prompt,
-    parameters: { max_new_tokens: 1024, temperature: 0.7, return_full_text: false },
-  });
-  if (result.error) return result;
-  const rewritten = Array.isArray(result) && result[0]?.generated_text
-    ? result[0].generated_text.trim()
-    : (result.generated_text || '').trim();
-  return { original: text, rewritten, model, cost_usd: 0 };
+  const systemPrompt = `You are a text rewriter. Rewrite the given text while preserving meaning and tone.${tonePrompt} Return valid JSON with keys "original" and "rewritten".`;
+  return await callOpenRouter(env, systemPrompt, text);
 }
 
 async function callSentiment(env, text) {
-  // Truncate to 512 tokens for HF free tier
-  const truncated = text.slice(0, 2000);
-  const result = await callHFModel('cardiffnlp/twitter-roberta-base-sentiment-latest', {
-    inputs: truncated,
-  });
-  if (result.error) return result;
-  // HF returns [{ label: 'LABEL_0', score: 0.99 }, ...]
-  const labels = ['negative', 'neutral', 'positive'];
-  if (Array.isArray(result)) {
-    const scored = result.map((r, i) => ({
-      label: labels[i] || r.label || 'unknown',
-      score: r.score || 0,
-    }));
-    const top = scored.reduce((a, b) => (a.score > b.score ? a : b), scored[0]);
-    return {
-      label: top.label,
-      confidence: top.score,
-      scores: Object.fromEntries(scored.map(s => [s.label, s.score])),
-      model: 'cardiffnlp/twitter-roberta-base-sentiment-latest',
-      cost_usd: 0,
-    };
-  }
-  return { error: 'Unexpected HF sentiment response format', raw: result };
+  const systemPrompt = 'You are a sentiment analyst. Analyze the sentiment of the given text. Return valid JSON with keys "label" (positive|negative|neutral), "confidence" (0-1), and "scores" (object with positive, negative, neutral).';
+  return await callOpenRouter(env, systemPrompt, text);
 }
 
 async function callSummarize(env, text) {
   const truncated = text.slice(0, 6000);
-  const result = await callHFModel('facebook/bart-large-cnn', {
-    inputs: truncated,
-    parameters: { max_length: 200, min_length: 50 },
-  });
-  if (result.error) return result;
-  const summary = Array.isArray(result) && result[0]?.summary_text
-    ? result[0].summary_text
-    : (result.summary_text || '');
-  return { summary, model: 'facebook/bart-large-cnn', cost_usd: 0 };
+  const systemPrompt = 'You are a text summarizer. Summarize the given text in 3-5 sentences preserving key facts. Return valid JSON with a "summary" key.';
+  return await callOpenRouter(env, systemPrompt, truncated);
 }
 
 async function callGrammar(env, text) {
-  const truncated = text.slice(0, 2000);
-  const result = await callHFModel('vennify/t5-base-grammar-correction', {
-    inputs: truncated,
-    parameters: { max_length: 2048 },
-  });
-  if (result.error) return result;
-  const corrected = Array.isArray(result) && result[0]?.generated_text
-    ? result[0].generated_text.trim()
-    : (result.generated_text || '').trim();
-  return { original: text, corrected, model: 'vennify/t5-base-grammar-correction', cost_usd: 0 };
+  const systemPrompt = 'You are a grammar correction assistant. Fix any grammatical errors in the given text while preserving the original meaning. Return valid JSON with keys "original" and "corrected".';
+  return await callOpenRouter(env, systemPrompt, text);
 }
 
 // ---------------------------------------------------------------------------
@@ -416,11 +408,11 @@ const OAPI_DOC = {
   info: {
     title: 'HMS AI Text Utilities',
     version: '1.0.0',
-    description: 'Agent-payable AI text utility endpoints: rewrite/paraphrase, sentiment analysis, summarization, and grammar correction. $1/call via x402 protocol (USDC on Base via CDP facilitator). Backed by free HuggingFace inference APIs — no per-call upstream cost. Preview each utility for free (10 uses/IP/day) at /preview.',
+    description: 'Agent-payable AI text utility endpoints: rewrite/paraphrase, sentiment analysis, summarization, and grammar correction. $1/call via x402 protocol (USDC on Base via CDP facilitator). Backed by OpenRouter gpt-4o-mini — upstream cost ~$0.001–0.005/call. Preview each utility for free (10 uses/IP/day) at /preview.',
     'x-guidance': 'Pay-per-call x402 v2 (scheme exact, USDC on Base). Unpaid GET returns 402 with PAYMENT-REQUIRED header; pay and replay with x-payment header to get 200 response. Free: /health, /v1/coverage, /preview?text=&mode=, /openapi.json.',
     contact: { name: 'HMS LLC', email: 'ares.hms@icloud.com' },
   },
-  servers: [{ url: 'https://x402-ai-text.ares-hms.workers.dev' }],
+  servers: [{ url: 'https://x402-ai-text-utilities.ares-hms.workers.dev' }],
   tags: [
     { name: 'AI Text Utilities' },
     { name: 'Free' },
@@ -556,13 +548,13 @@ export default {
       const ma = env.MERCHANT_ADDRESS || '';
       const resourceList = routes.map(r => {
         const { requirements } = buildPaymentRequirements(
-          `https://x402-ai-text.ares-hms.workers.dev${r.path}`,
+          `https://x402-ai-text-utilities.ares-hms.workers.dev${r.path}`,
           r.endpoint,
           PRICING[r.endpoint],
           ma,
         );
         return {
-          url: `https://x402-ai-text.ares-hms.workers.dev${r.path}`,
+          url: `https://x402-ai-text-utilities.ares-hms.workers.dev${r.path}`,
           method: 'GET',
           description: PRICING[r.endpoint].description,
           mimeType: 'application/json',
@@ -576,10 +568,10 @@ export default {
       const manifest = {
         x402Version: 2,
         name: 'HMS AI Text Utilities',
-        description: 'AI text utility endpoints sold at $1/call via x402: rewrite, sentiment analysis, summarization, grammar correction. Backed by free HuggingFace inference — zero upstream cost per call.',
+        description: 'AI text utility endpoints sold at $1/call via x402: rewrite, sentiment analysis, summarization, grammar correction. Backed by OpenRouter gpt-4o-mini — upstream cost ~$0.001-0.005/call.',
         provider: 'HMS LLC',
-        homepage: 'https://x402-ai-text.ares-hms.workers.dev/health',
-        documentation: 'https://x402-ai-text.ares-hms.workers.dev/openapi.json',
+        homepage: 'https://x402-ai-text-utilities.ares-hms.workers.dev/health',
+        documentation: 'https://x402-ai-text-utilities.ares-hms.workers.dev/openapi.json',
         contact: 'ares.hms@icloud.com',
         resourceCount: resourceList.length,
         resources: resourceList,

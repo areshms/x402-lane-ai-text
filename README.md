@@ -16,14 +16,14 @@ Standalone Cloudflare Worker providing AI text utility endpoints sold at **$1/ca
 
 ## Backend
 
-Uses **HuggingFace free inference API** (no API key needed for public models):
+Uses **OpenRouter** (`openai/gpt-4o-mini`, ~$0.001–0.005 upstream per call):
 
-- **Rewrite**: `microsoft/Phi-3.5-mini-instruct` — text generation
-- **Sentiment**: `cardiffnlp/twitter-roberta-base-sentiment-latest` — sentiment classification
-- **Summarize**: `facebook/bart-large-cnn` — abstractive summarization
-- **Grammar**: `vennify/t5-base-grammar-correction` — grammar correction
+- **Rewrite**: GPT-4o-mini with tone control (professional/casual/concise)
+- **Sentiment**: GPT-4o-mini with structured JSON output (label, confidence, scores)
+- **Summarize**: GPT-4o-mini, 3-5 sentence abstractive summarization
+- **Grammar**: GPT-4o-mini grammar correction pass
 
-This is the free data source constraint: zero upstream cost per call.
+OpenRouter key is set via wrangler secret. At $1/call, the margin on ~$0.003 upstream cost is 99.7%.
 
 ## x402 Payment Flow
 

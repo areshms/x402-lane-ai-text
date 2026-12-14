@@ -7,10 +7,5 @@ workers_dev = true
 # Merchant address lives in secrets (MERCHANT_ADDRESS), never in this file.
 # CDP facilitator keys: `npx wrangler secret put CDP_API_KEY_ID` / `CDP_API_KEY_SECRET`.
 # Preview rate-limit KV (optional — without it, preview is unlimited).
-# KV namespace: creates a new one at deploy time, or use the shared X402_TELEMETRY key.
-# 
+# To add: create a KV namespace and bind it as PREVIEW_KV
 # Deploy: `npx wrangler deploy`
-
-[[kv_namespaces]]
-binding = "PREVIEW_KV"
-id = "PLACEHOLDER_KV_ID"

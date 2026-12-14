@@ -7,10 +7,10 @@
 
 | Resource | Price | Description |
 |----------|-------|-------------|
-| `GET /rewrite?text=&tone=` | $1.00 | AI text rewrite/paraphrase via free HuggingFace inference (microsoft/Phi-3.5-mini-instruct). Accepts text up to 4K chars, returns rewritten version preserving meaning with optional tone control (professional/casual/concise). |
-| `GET /sentiment?text=` | $1.00 | AI sentiment analysis via free HuggingFace inference (cardiffnlp/twitter-roberta-base-sentiment-latest). Accepts text up to 4K chars, returns label (positive/negative/neutral) and confidence score. |
-| `GET /summarize?text=` | $1.00 | AI text summarization via free HuggingFace inference (facebook/bart-large-cnn). Accepts text up to 8K chars, returns 3–5 sentence summary preserving key facts. |
-| `GET /grammar?text=` | $1.00 | AI grammar correction via free HuggingFace inference (vennify/t5-base-grammar-correction). Accepts text up to 4K chars, returns grammatically corrected version. |
+| `GET /rewrite?text=&tone=` | $1.00 | AI text rewrite/paraphrase via OpenRouter gpt-4o-mini. Accepts text up to 4K chars, returns rewritten version preserving meaning with optional tone control (professional/casual/concise). |
+| `GET /sentiment?text=` | $1.00 | AI sentiment analysis via OpenRouter gpt-4o-mini. Accepts text up to 4K chars, returns label (positive/negative/neutral) and confidence score. |
+| `GET /summarize?text=` | $1.00 | AI text summarization via OpenRouter gpt-4o-mini. Accepts text up to 8K chars, returns 3–5 sentence summary preserving key facts. |
+| `GET /grammar?text=` | $1.00 | AI grammar correction via OpenRouter gpt-4o-mini. Accepts text up to 4K chars, returns grammatically corrected version. |
 
 ## x402 Protocol
 
