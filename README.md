@@ -76,7 +76,13 @@ After deploying with the CDP secrets set, make one self-buy settle on each route
 ## Architecture
 
 ```
-Agent → CF Worker (x402 gate) → HuggingFace Free Inference → Response
+Agent → CF Worker (x402 gate) → OpenRouter (gpt-4o-mini, ~$0.003/call) → Response
          │
          └─ USDC settle via CDP facilitator → Merchant wallet
 ```
+
+## ToS & Honesty
+
+- **OpenRouter**: Accessed under [OpenRouter's Terms of Service](https://openrouter.ai/terms). The worker sends text to OpenRouter's API for AI processing via an API key. OpenRouter may log requests per their privacy policy. Upstream cost is ~$0.001–0.005 per call; the $1.00 price includes this margin.
+- **Model**: `openai/gpt-4o-mini` — operates under OpenAI's [Usage Policies](https://openai.com/policies/usage-policies) via OpenRouter's API. Users should not send PII or sensitive data.
+- **Data flow**: Text submitted for processing is sent to OpenRouter's API endpoints. No data is stored by this worker beyond ephemeral request handling. The free preview endpoint (10 uses/IP/day) uses the same OpenRouter backend and is subject to the same data handling.
