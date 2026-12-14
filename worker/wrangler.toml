@@ -1,0 +1,16 @@
+name = "x402-ai-text-utilities"
+main = "src/index.js"
+compatibility_date = "2024-09-23"
+account_id = "d18566c2451b79e9d2f44e6403bbf193"
+workers_dev = true
+
+# Merchant address lives in secrets (MERCHANT_ADDRESS), never in this file.
+# CDP facilitator keys: `npx wrangler secret put CDP_API_KEY_ID` / `CDP_API_KEY_SECRET`.
+# Preview rate-limit KV (optional — without it, preview is unlimited).
+# KV namespace: creates a new one at deploy time, or use the shared X402_TELEMETRY key.
+# 
+# Deploy: `npx wrangler deploy`
+
+[[kv_namespaces]]
+binding = "PREVIEW_KV"
+id = "PLACEHOLDER_KV_ID"
