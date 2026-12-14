@@ -1,0 +1,284 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "HMS AI Text Utilities",
+    "version": "1.0.0",
+    "description": "Agent-payable AI text utility endpoints: rewrite/paraphrase, sentiment analysis, summarization, and grammar correction. $1/call via x402 protocol (USDC on Base via CDP facilitator). Backed by OpenRouter gpt-4o-mini - upstream cost ~$0.001-0.005/call. Preview each utility for free (10 uses/IP/day) at /preview.",
+    "x-guidance": "Pay-per-call x402 v2 (scheme exact, USDC on Base). Unpaid GET returns 402 with PAYMENT-REQUIRED header; pay and replay with x-payment header to get 200 response. Free: /health, /v1/coverage, /preview?text=&mode=, /openapi.json.",
+    "contact": {
+      "name": "HMS LLC",
+      "email": "ares.hms@icloud.com"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://x402-ai-text-utilities.ares-hms.workers.dev"
+    }
+  ],
+  "tags": [
+    {
+      "name": "AI Text Utilities"
+    },
+    {
+      "name": "Free"
+    }
+  ],
+  "paths": {
+    "/rewrite": {
+      "get": {
+        "operationId": "aiRewrite",
+        "summary": "AI text rewrite/paraphrase ($1/call)",
+        "description": "HMS AI text utilities - AI text rewrite/paraphrase via OpenRouter (gpt-4o-mini). Accepts text up to 4K chars with optional tone (professional/casual/concise); returns rewritten version preserving meaning. For content agents, SEO writers, and email-draft tools needing pay-per-call text transformation.",
+        "tags": [
+          "AI Text Utilities"
+        ],
+        "x-payment-info": {
+          "price": {
+            "mode": "fixed",
+            "currency": "USD",
+            "amount": "1.00"
+          },
+          "protocols": [
+            {
+              "x402": {}
+            }
+          ]
+        },
+        "parameters": [
+          {
+            "name": "text",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Text to rewrite (max 4K chars)"
+          },
+          {
+            "name": "tone",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "professional",
+                "casual",
+                "concise"
+              ]
+            },
+            "description": "Tone preset (default professional)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rewritten text: original, rewritten, model, cost_usd",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment Required"
+          }
+        }
+      }
+    },
+    "/sentiment": {
+      "get": {
+        "operationId": "aiSentiment",
+        "summary": "AI sentiment analysis ($1/call)",
+        "description": "HMS AI text utilities - AI sentiment analysis via OpenRouter (gpt-4o-mini). Accepts text up to 4K chars; returns label (positive/negative/neutral), confidence, and per-label scores. For review-monitoring agents, brand-trackers, and customer-feedback pipelines.",
+        "tags": [
+          "AI Text Utilities"
+        ],
+        "x-payment-info": {
+          "price": {
+            "mode": "fixed",
+            "currency": "USD",
+            "amount": "1.00"
+          },
+          "protocols": [
+            {
+              "x402": {}
+            }
+          ]
+        },
+        "parameters": [
+          {
+            "name": "text",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Text for sentiment analysis (max 4K chars)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sentiment: label, confidence, scores, model, cost_usd"
+          },
+          "402": {
+            "description": "Payment Required"
+          }
+        }
+      }
+    },
+    "/summarize": {
+      "get": {
+        "operationId": "aiSummarize",
+        "summary": "AI text summarization ($1/call)",
+        "description": "HMS AI text utilities - AI text summarization via OpenRouter (gpt-4o-mini). Accepts text up to 8K chars; returns 3-5 sentence summary preserving key facts. For research agents, news-curation tools, and document-digest workflows.",
+        "tags": [
+          "AI Text Utilities"
+        ],
+        "x-payment-info": {
+          "price": {
+            "mode": "fixed",
+            "currency": "USD",
+            "amount": "1.00"
+          },
+          "protocols": [
+            {
+              "x402": {}
+            }
+          ]
+        },
+        "parameters": [
+          {
+            "name": "text",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Text to summarize (max 8K chars)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Summary: summary, model, cost_usd"
+          },
+          "402": {
+            "description": "Payment Required"
+          }
+        }
+      }
+    },
+    "/grammar": {
+      "get": {
+        "operationId": "aiGrammar",
+        "summary": "AI grammar correction ($1/call)",
+        "description": "HMS AI text utilities - AI grammar correction via OpenRouter (gpt-4o-mini). Accepts text up to 4K chars; returns grammatically corrected version preserving meaning. For writing assistants, ESL tools, and proofreading pipelines.",
+        "tags": [
+          "AI Text Utilities"
+        ],
+        "x-payment-info": {
+          "price": {
+            "mode": "fixed",
+            "currency": "USD",
+            "amount": "1.00"
+          },
+          "protocols": [
+            {
+              "x402": {}
+            }
+          ]
+        },
+        "parameters": [
+          {
+            "name": "text",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Text for grammar correction (max 4K chars)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Corrected: original, corrected, model, cost_usd"
+          },
+          "402": {
+            "description": "Payment Required"
+          }
+        }
+      }
+    },
+    "/preview": {
+      "get": {
+        "operationId": "aiPreview",
+        "summary": "Free - preview any AI text utility (10 uses/IP/day)",
+        "tags": [
+          "Free"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "text",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Text to process"
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "rewrite",
+                "sentiment",
+                "summarize",
+                "grammar"
+              ]
+            },
+            "description": "Which utility to preview"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preview result (same shape as paid route)"
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Free - service health and resource list",
+        "tags": [
+          "Free"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ok, service, resources"
+          }
+        }
+      }
+    },
+    "/v1/coverage": {
+      "get": {
+        "operationId": "coverage",
+        "summary": "Free - service status",
+        "tags": [
+          "Free"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Service status and endpoint list"
+          }
+        }
+      }
+    }
+  }
+}
