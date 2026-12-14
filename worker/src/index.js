@@ -591,10 +591,10 @@ export default {
       return jsonResponse({
         ok: true,
         coverage: {
-          rewrite: { mode: 'huggingface_free', real_records: 1, status: 'live', note: 'AI text rewrite via HuggingFace free inference' },
-          sentiment: { mode: 'huggingface_free', real_records: 1, status: 'live', note: 'AI sentiment analysis via HuggingFace free inference' },
-          summarize: { mode: 'huggingface_free', real_records: 1, status: 'live', note: 'AI text summarization via HuggingFace free inference' },
-          grammar: { mode: 'huggingface_free', real_records: 1, status: 'live', note: 'AI grammar correction via HuggingFace free inference' },
+          rewrite: { mode: 'openrouter', real_records: 1, status: 'live', note: 'AI text rewrite via OpenRouter gpt-4o-mini' },
+          sentiment: { mode: 'openrouter', real_records: 1, status: 'live', note: 'AI sentiment analysis via OpenRouter gpt-4o-mini' },
+          summarize: { mode: 'openrouter', real_records: 1, status: 'live', note: 'AI text summarization via OpenRouter gpt-4o-mini' },
+          grammar: { mode: 'openrouter', real_records: 1, status: 'live', note: 'AI grammar correction via OpenRouter gpt-4o-mini' },
         },
       });
     }
