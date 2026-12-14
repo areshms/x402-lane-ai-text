@@ -1,7 +1,7 @@
 # Bazaar Listing — HMS AI Text Utilities
 
 ## Origin URL
-`https://x402-ai-text.ares-hms.workers.dev`
+`https://x402-ai-text-utilities.ares-hms.workers.dev`
 
 ## Resources
 

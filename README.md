@@ -39,9 +39,16 @@ Merchant wallet: `0xc30B886C0dba8781263794b58Da45E5ea39eAFE5`
 npx wrangler secret put MERCHANT_ADDRESS     # 0xc30B886C0dba8781263794b58Da45E5ea39eAFE5
 npx wrangler secret put CDP_API_KEY_ID       # from CDP portal
 npx wrangler secret put CDP_API_KEY_SECRET   # from CDP portal
+npx wrangler secret put OPENROUTER_API_KEY   # from openrouter.ai/keys
 ```
 
 Optional KV namespace for preview rate limiting (`wrangler kv namespace create preview-kv`).
+
+## Rate Limiting
+
+Free preview endpoints are rate-limited via KV at **10 uses/IP/day**. Paid endpoints are limited via KV at **20 requests/minute/IP**. Both bindings use the same KV namespace.
+
+**Limitations**: KV-backed rate limiting is approximate — under burst traffic, concurrent requests within the same second may all pass before the counter is written. For strict enforcement, deploy with a dedicated KV namespace per binding; the current shared namespace is adequate for typical usage patterns.
 
 ## Deploy
 

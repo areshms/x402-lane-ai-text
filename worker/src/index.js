@@ -11,7 +11,7 @@
  *   GET /sentiment?text=                 $1.00 — AI sentiment analysis
  *   GET /summarize?text=                 $1.00 — AI text summarization
  *   GET /grammar?text=                   $1.00 — AI grammar correction
- *   GET /preview?text=&mode=             free — preview any utility (3 uses/IP/day)
+ *   GET /preview?text=&mode=             free — preview any utility (10 uses/IP/day)
  *   GET /openapi.json                    free — discovery document
  *   GET /.well-known/x402               free — x402 manifest
  *   GET /favicon.ico                     free
@@ -29,6 +29,8 @@ const X402_DEFAULT_FACILITATOR = 'https://api.cdp.coinbase.com/platform/v2/x402'
 
 const CACHE_TTL = 300;
 const PREVIEW_DAILY_LIMIT = 10;
+const RATE_LIMIT_RPM = 20;
+const MERCHANT_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 
 // ---------------------------------------------------------------------------
 // Pricing
@@ -124,6 +126,9 @@ async function generateCdpJwt(keyId, keySecretB64, uri) {
 // Payment requirement builder
 // ---------------------------------------------------------------------------
 function buildPaymentRequirements(requestUrl, endpoint, pricing, merchantAddress, extraVariants = []) {
+  if (!MERCHANT_ADDRESS_RE.test(merchantAddress)) {
+    throw new Error(`Cannot build challenge: MERCHANT_ADDRESS "${merchantAddress}" is invalid`);
+  }
   const atomic = usdcAtomic(pricing.amount);
   const requirements = {
     scheme: 'exact',
@@ -235,11 +240,15 @@ async function checkPayment(request, endpoint, requestUrl, env) {
   if (cdpVerifyToken) verifyHeaders['Authorization'] = `Bearer ${cdpVerifyToken}`;
 
   try {
+    const verifyController = new AbortController();
+    const verifyTimer = setTimeout(() => verifyController.abort(), 15000);
     const verifyResp = await fetch(`${facilitatorUrl}/verify`, {
       method: 'POST',
       headers: verifyHeaders,
       body: JSON.stringify({ x402Version: 2, paymentPayload, paymentRequirements: requirements }),
+      signal: verifyController.signal,
     });
+    clearTimeout(verifyTimer);
     const verifyText = await verifyResp.text();
     if (!verifyResp.ok) {
       return {
@@ -248,19 +257,29 @@ async function checkPayment(request, endpoint, requestUrl, env) {
       };
     }
   } catch (err) {
+    if (err.name === 'AbortError') {
+      return { ok: false, body: { error: 'Facilitator verify timed out (15s)', status: 504, x402: legacyBody.x402 } };
+    }
     return { ok: false, body: { error: `Facilitator verify error: ${err.message}`, x402: legacyBody.x402 } };
   }
 
   let settleResp;
   try {
+    const settleController = new AbortController();
+    const settleTimer = setTimeout(() => settleController.abort(), 15000);
     const settleHeaders = { 'Content-Type': 'application/json' };
     if (cdpSettleToken) settleHeaders['Authorization'] = `Bearer ${cdpSettleToken}`;
     settleResp = await fetch(`${facilitatorUrl}/settle`, {
       method: 'POST',
       headers: settleHeaders,
       body: JSON.stringify({ x402Version: 2, paymentPayload, paymentRequirements: requirements }),
+      signal: settleController.signal,
     });
+    clearTimeout(settleTimer);
   } catch (err) {
+    if (err.name === 'AbortError') {
+      return { ok: false, body: { error: 'Facilitator settle timed out (15s)', status: 504, x402: legacyBody.x402 } };
+    }
     return { ok: false, body: { error: `Facilitator settle error: ${err.message}`, x402: legacyBody.x402 } };
   }
 
@@ -291,6 +310,8 @@ async function callOpenRouter(env, systemPrompt, userText, responseFormat = 'jso
   const apiKey = env.OPENROUTER_API_KEY || '';
   if (!apiKey) return { error: 'OpenRouter API key not configured. Set OPENROUTER_API_KEY as a wrangler secret.' };
   try {
+    const orController = new AbortController();
+    const orTimer = setTimeout(() => orController.abort(), 15000);
     const resp = await fetch(OPENROUTER_BASE, {
       method: 'POST',
       headers: {
@@ -306,7 +327,9 @@ async function callOpenRouter(env, systemPrompt, userText, responseFormat = 'jso
         max_tokens: 1024,
         ...(responseFormat ? { response_format: { type: responseFormat } } : {}),
       }),
+      signal: orController.signal,
     });
+    clearTimeout(orTimer);
     if (!resp.ok) {
       const errText = await resp.text();
       return { error: `OpenRouter API error: ${resp.status}`, details: errText };
@@ -317,7 +340,7 @@ async function callOpenRouter(env, systemPrompt, userText, responseFormat = 'jso
     return {
       ...result,
       model: data.model || model,
-      cost_usd: data.usage ? (data.usage.prompt_tokens * 0.00015 + data.usage.completion_tokens * 0.0006) / 1000 : 0.001,
+      cost_usd: data.usage ? (data.usage.prompt_tokens * 0.15 / 1_000_000 + data.usage.completion_tokens * 0.60 / 1_000_000) : 0.001,
     };
   } catch (err) {
     return { error: `OpenRouter fetch error: ${err.message}` };
@@ -352,16 +375,47 @@ async function callGrammar(env, text) {
 // ---------------------------------------------------------------------------
 async function checkPreviewLimit(env, clientIp) {
   const kv = env.PREVIEW_KV || null;
-  if (!kv) return true; // no KV = no limit
+  const empty = { ok: true, remaining: PREVIEW_DAILY_LIMIT };
+  if (!kv) return empty; // no KV = no limit
   try {
     const key = `preview_${clientIp}_${new Date().toISOString().slice(0, 10)}`;
     const current = await kv.get(key, 'json');
     const count = (current && current.count) || 0;
-    if (count >= PREVIEW_DAILY_LIMIT) return false;
+    const remaining = Math.max(0, PREVIEW_DAILY_LIMIT - count);
+    if (count >= PREVIEW_DAILY_LIMIT) return { ok: false, remaining: 0 };
     await kv.put(key, JSON.stringify({ count: count + 1 }), { expirationTtl: 86400 });
+    return { ok: true, remaining: remaining - 1 };
+  } catch {
+    return empty; // degrade open on KV failure
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rate limiter (KV-backed, per-IP, per-minute window)
+// ---------------------------------------------------------------------------
+async function checkRateLimit(env, clientIp) {
+  const kv = env.RATE_LIMIT_KV || null;
+  if (!kv) return true; // no KV = no rate limit
+  try {
+    const minute = Math.floor(Date.now() / 60000);
+    const key = `rl_paid_${clientIp}_${minute}`;
+    const current = await kv.get(key, 'json');
+    const count = (current && current.count) || 0;
+    if (count >= RATE_LIMIT_RPM) return false;
+    await kv.put(key, JSON.stringify({ count: count + 1 }), { expirationTtl: 120 });
     return true;
   } catch {
     return true; // degrade open on KV failure
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Startup validation — fail closed if MERCHANT_ADDRESS is invalid
+// ---------------------------------------------------------------------------
+function validateConfig(env) {
+  const addr = env.MERCHANT_ADDRESS || '';
+  if (!MERCHANT_ADDRESS_RE.test(addr)) {
+    throw new Error(`Invalid MERCHANT_ADDRESS: "${addr}" — must match /^0x[0-9a-fA-F]{40}$/`);
   }
 }
 
@@ -536,7 +590,13 @@ export default {
       });
     }
 
-    // Free discovery endpoints
+    const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+
+    // Fail-closed: reject all 402 challenges if MERCHANT_ADDRESS is invalid
+    let configValid = true;
+    try { validateConfig(env); } catch { configValid = false; }
+
+    // Free discovery endpoints — always served even if config is invalid
     if (path === '/openapi.json') return jsonResponse(OAPI_DOC, 200);
     if (path === '/.well-known/x402' || path === '/.well-known/x402.json') {
       const routes = [
@@ -645,19 +705,29 @@ export default {
         return jsonResponse({ error: 'Missing text or invalid mode (rewrite|sentiment|summarize|grammar)' }, 400);
       }
       // Check preview limit
-      const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
-      const allowed = await checkPreviewLimit(env, clientIp);
-      if (!allowed) {
+      const previewResult = await checkPreviewLimit(env, clientIp);
+      if (!previewResult.ok) {
         return jsonResponse({ error: `Preview limit reached (${PREVIEW_DAILY_LIMIT}/day/IP). Use the paid endpoint.` }, 429);
       }
       const previewMap = { rewrite: callRewrite, sentiment: callSentiment, summarize: callSummarize, grammar: callGrammar };
       const previewData = await previewMap[mode](env, text);
-      return jsonResponse({ ...previewData, _free_preview: true, _remaining_previews: null });
+      return jsonResponse({ ...previewData, _free_preview: true, _remaining_previews: previewResult.remaining });
     } else {
       return jsonResponse({
         error: 'Not found',
         endpoints: ['/health', '/v1/coverage', '/rewrite?text=', '/sentiment?text=', '/summarize?text=', '/grammar?text=', '/preview?text=&mode=', '/openapi.json', '/.well-known/x402'],
       }, 404);
+    }
+
+    // Fail-closed: if MERCHANT_ADDRESS is invalid, refuse to emit 402 challenges
+    if (!configValid) {
+      return jsonResponse({ error: 'Service misconfigured: merchant address missing or invalid.' }, 500);
+    }
+
+    // Rate limit on paid endpoints (KV-backed, per-IP, per-minute)
+    const rateAllowed = await checkRateLimit(env, clientIp);
+    if (!rateAllowed) {
+      return jsonResponse({ error: `Rate limit exceeded (${RATE_LIMIT_RPM}/minute/IP). Try again later.` }, 429);
     }
 
     // Payment gate
